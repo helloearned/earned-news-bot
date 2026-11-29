@@ -62,16 +62,52 @@ def clean(text):
     return "\n".join(lines).strip()
 
 
-def translate(text):
-    if not DEEPL_KEY:
-        # Darmowe tłumaczenie Google, bez klucza
-        r = requests.get(
-            "https://translate.googleapis.com/translate_a/single",
-            params={"client": "gtx", "sl": "en", "tl": "pl", "dt": "t", "q": text},
-            timeout=30,
-        )
-        r.raise_for_status()
-        return "".join(part[0] for part in r.json()[0] if part[0])
+def _first_str(x):
+    if isinstance(x, str):
+        return x
+    if isinstance(x, list):
+        for y in x:
+            r = _first_str(y)
+            if r:
+                return r
+    return ""
+
+
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
+
+
+def _g1(text):
+    r = requests.get("https://translate.googleapis.com/translate_a/single",
+                     params={"client": "gtx", "sl": "en", "tl": "pl", "dt": "t", "q": text}, headers=UA, timeout=30)
+    r.raise_for_status()
+    return "".join(part[0] for part in r.json()[0] if part[0])
+
+
+def _g2(text):
+    r = requests.get("https://clients5.google.com/translate_a/t",
+                     params={"client": "dict-chrome-ex", "sl": "en", "tl": "pl", "q": text}, headers=UA, timeout=30)
+    r.raise_for_status()
+    return _first_str(r.json())
+
+
+def _g3(text):
+    r = requests.get("https://translate.google.com/translate_a/single",
+                     params={"client": "gtx", "sl": "en", "tl": "pl", "dt": "t", "q": text}, headers=UA, timeout=30)
+    r.raise_for_status()
+    return "".join(part[0] for part in r.json()[0] if part[0])
+
+
+def _mymemory(text):
+    r = requests.get("https://api.mymemory.translated.net/get",
+                     params={"langpair": "en|pl", "de": "hello.earned@gmail.com", "q": text}, timeout=30)
+    r.raise_for_status()
+    j = r.json()
+    if j.get("responseStatus") != 200:
+        raise RuntimeError("mymemory %s" % j.get("responseStatus"))
+    return j["responseData"]["translatedText"]
+
+
+def _deepl(text):
     r = requests.post(
         "https://api-free.deepl.com/v2/translate",
         headers={"Authorization": f"DeepL-Auth-Key {DEEPL_KEY}"},
@@ -80,6 +116,19 @@ def translate(text):
     )
     r.raise_for_status()
     return r.json()["translations"][0]["text"]
+
+
+def translate(text):
+    tries = ([_deepl] if DEEPL_KEY else []) + [_g1, _g2, _g3, _mymemory]
+    errors = []
+    for f in tries:
+        try:
+            out = (f(text) or "").strip()
+            if out:
+                return out
+        except Exception as e:  # spróbuj kolejnego tłumacza
+            errors.append(f"{f.__name__}: {e}")
+    raise RuntimeError("Tłumaczenie nie powiodło się: " + " | ".join(errors))
 
 
 def build_post(raw):
